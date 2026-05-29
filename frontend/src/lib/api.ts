@@ -1,0 +1,59 @@
+import type { AdminUser, Dashboard, Subject, Task, Teacher, User } from "../types";
+
+const API_BASE = import.meta.env.VITE_API_URL ?? "http://localhost:4000/api";
+
+type ApiOptions = RequestInit & {
+  token?: string;
+};
+
+export async function apiRequest<T>(path: string, options: ApiOptions = {}) {
+  const { token, headers, ...requestOptions } = options;
+  const response = await fetch(`${API_BASE}${path}`, {
+    ...requestOptions,
+    headers: {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      ...headers,
+    },
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    throw new Error(data.message ?? "Ошибка запроса");
+  }
+
+  return data as T;
+}
+
+export async function loadAppData(token: string) {
+  const meData = await apiRequest<{ user: User }>("/me", { token });
+  const dashboardData = await apiRequest<Dashboard>("/dashboard", { token });
+
+  if (meData.user.role === "admin") {
+    return {
+      user: meData.user,
+      teachers: [],
+      subjects: [],
+      tasks: [],
+      dashboard: dashboardData,
+    };
+  }
+
+  const [teachersData, subjectsData, tasksData] = await Promise.all([
+    apiRequest<{ teachers: Teacher[] }>("/teachers", { token }),
+    apiRequest<{ subjects: Subject[] }>("/subjects", { token }),
+    apiRequest<{ tasks: Task[] }>("/tasks", { token }),
+  ]);
+
+  return {
+    user: meData.user,
+    teachers: teachersData.teachers,
+    subjects: subjectsData.subjects,
+    tasks: tasksData.tasks,
+    dashboard: dashboardData,
+  };
+}
+
+export async function loadAdminUsers(token: string) {
+  const data = await apiRequest<{ users: AdminUser[] }>("/admin/users", { token });
+  return data.users;
+}
