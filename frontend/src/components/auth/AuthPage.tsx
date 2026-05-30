@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Brain, ChevronRight, ClipboardList, Target, UserRound, UsersRound } from "lucide-react";
+import { Brain, Building2, ChevronRight, ClipboardList, Target, UserRound, UsersRound } from "lucide-react";
 import type { AuthMode, AuthPayload, Role } from "../../types";
 import { BrandMark } from "../common/BrandMark";
 
@@ -61,7 +61,7 @@ export function AuthPage({ error, isLoading, onSubmit }: AuthPageProps) {
 
           {authMode === "register" && (
             <label>
-              Имя
+              {role === "school" ? "Название учреждения" : "Имя"}
               <input
                 value={form.name}
                 onChange={(event) => setForm({ ...form, name: event.target.value })}
@@ -92,7 +92,7 @@ export function AuthPage({ error, isLoading, onSubmit }: AuthPageProps) {
           </label>
 
           {authMode === "register" && (
-            <div className="role-picker" aria-label="Роль">
+            <div className="role-picker three" aria-label="Роль">
               <button
                 type="button"
                 className={role === "student" ? "active" : ""}
@@ -106,6 +106,13 @@ export function AuthPage({ error, isLoading, onSubmit }: AuthPageProps) {
                 onClick={() => setRole("teacher")}
               >
                 <UsersRound size={17} /> Учитель
+              </button>
+              <button
+                type="button"
+                className={role === "school" ? "active" : ""}
+                onClick={() => setRole("school")}
+              >
+                <Building2 size={17} /> Учреждение
               </button>
             </div>
           )}

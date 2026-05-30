@@ -11,7 +11,11 @@ export function TeacherOverview({ dashboard }: TeacherOverviewProps) {
     <section className="overview-band">
       <div>
         <h1>Управление подготовкой</h1>
-        <p>Создавайте предметы и задачи, отслеживайте учеников и темы, которые требуют внимания.</p>
+        <p>
+          {dashboard.school?.name
+            ? `Учреждение: ${dashboard.school.name}. Создавайте предметы и задачи, отслеживайте учеников и темы.`
+            : "Вы можете отправить заявку в образовательное учреждение по коду, а затем вести подготовку внутри него."}
+        </p>
       </div>
       <div className="stats-grid">
         <StatCard icon={<BookOpen size={18} />} label="Предметы" value={dashboard.totals.subjects} />

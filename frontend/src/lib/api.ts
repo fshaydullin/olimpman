@@ -1,4 +1,15 @@
-import type { AdminUser, Dashboard, Subject, Task, TaskGroup, Teacher, User } from "../types";
+import type {
+  AdminUser,
+  Dashboard,
+  SchoolWorkspaceData,
+  Profile,
+  Subject,
+  Task,
+  TaskGroup,
+  Teacher,
+  User,
+  UserJoinRequest,
+} from "../types";
 
 const API_BASE = import.meta.env.VITE_API_URL ?? "http://localhost:4000/api";
 
@@ -28,7 +39,7 @@ export async function loadAppData(token: string) {
   const meData = await apiRequest<{ user: User }>("/me", { token });
   const dashboardData = await apiRequest<Dashboard>("/dashboard", { token });
 
-  if (meData.user.role === "admin") {
+  if (meData.user.role === "admin" || meData.user.role === "school") {
     return {
       user: meData.user,
       teachers: [],
@@ -59,4 +70,18 @@ export async function loadAppData(token: string) {
 export async function loadAdminUsers(token: string) {
   const data = await apiRequest<{ users: AdminUser[] }>("/admin/users", { token });
   return data.users;
+}
+
+export async function loadSchoolWorkspace(token: string) {
+  return apiRequest<SchoolWorkspaceData>("/school/dashboard", { token });
+}
+
+export async function loadProfile(token: string) {
+  const data = await apiRequest<{ profile: Profile }>("/profile", { token });
+  return data.profile;
+}
+
+export async function loadUserJoinRequests(token: string) {
+  const data = await apiRequest<{ requests: UserJoinRequest[] }>("/school/join-requests", { token });
+  return data.requests;
 }

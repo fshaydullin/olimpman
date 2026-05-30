@@ -2,9 +2,17 @@ import { type FormEvent, useEffect, useMemo, useState } from "react";
 import { AdminWorkspace } from "./components/admin/AdminWorkspace";
 import { AuthPage } from "./components/auth/AuthPage";
 import { TopBar } from "./components/layout/TopBar";
+import { SchoolWorkspace } from "./components/school/SchoolWorkspace";
 import { StudentWorkspace } from "./components/student/StudentWorkspace";
 import { TeacherWorkspace } from "./components/teacher/TeacherWorkspace";
-import { apiRequest, loadAdminUsers, loadAppData } from "./lib/api";
+import {
+  apiRequest,
+  loadAdminUsers,
+  loadAppData,
+  loadProfile,
+  loadSchoolWorkspace,
+  loadUserJoinRequests,
+} from "./lib/api";
 import type {
   AdminUser,
   AuthMode,
@@ -12,6 +20,8 @@ import type {
   AttemptResult,
   ChatMessage,
   Dashboard,
+  Profile,
+  SchoolWorkspaceData,
   Subject,
   SubjectFilter,
   SubjectFormState,
@@ -21,6 +31,7 @@ import type {
   TaskFormState,
   Teacher,
   User,
+  UserJoinRequest,
 } from "./types";
 import "./App.css";
 
@@ -61,6 +72,9 @@ function App() {
   const [groups, setGroups] = useState<TaskGroup[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
+  const [schoolData, setSchoolData] = useState<SchoolWorkspaceData | null>(null);
+  const [profile, setProfile] = useState<Profile | null>(null);
+  const [userJoinRequests, setUserJoinRequests] = useState<UserJoinRequest[]>([]);
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [selectedSubjectId, setSelectedSubjectId] = useState<SubjectFilter>("all");
   const [selectedTaskId, setSelectedTaskId] = useState<number | null>(null);
@@ -71,6 +85,7 @@ function App() {
   const [attemptResult, setAttemptResult] = useState<AttemptResult | null>(null);
   const [chatInput, setChatInput] = useState("");
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(initialChatMessages);
+  const [schoolCode, setSchoolCode] = useState("");
   const [subjectForm, setSubjectForm] = useState<SubjectFormState>(emptySubjectForm);
   const [groupForm, setGroupForm] = useState<TaskGroupFormState>(emptyGroupForm);
   const [taskForm, setTaskForm] = useState<TaskFormState>(emptyTaskForm);
@@ -101,6 +116,13 @@ function App() {
     setTasks(data.tasks);
     setDashboard(data.dashboard);
     setAdminUsers(data.user.role === "admin" ? await loadAdminUsers(nextToken) : []);
+    setSchoolData(data.user.role === "school" ? await loadSchoolWorkspace(nextToken) : null);
+    setProfile(data.user.role !== "admin" ? await loadProfile(nextToken) : null);
+    setUserJoinRequests(
+      data.user.role === "student" || data.user.role === "teacher"
+        ? await loadUserJoinRequests(nextToken)
+        : [],
+    );
     setTaskForm((current) => ({
       ...current,
       subjectId: current.subjectId || String(data.subjects[0]?.id ?? ""),
@@ -160,6 +182,9 @@ function App() {
     setUser(null);
     setDashboard(null);
     setAdminUsers([]);
+    setSchoolData(null);
+    setProfile(null);
+    setUserJoinRequests([]);
     setGroups([]);
     setAttemptResult(null);
     setChatMessages(initialChatMessages);
@@ -172,6 +197,49 @@ function App() {
       method: "POST",
       body: JSON.stringify({ teacherId }),
     });
+    await refreshData();
+  }
+
+  async function requestSchoolJoin(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAppError("");
+    await apiRequest("/school/join-request", {
+      token,
+      method: "POST",
+      body: JSON.stringify({ code: schoolCode }),
+    });
+    setSchoolCode("");
+    await refreshData();
+  }
+
+  async function saveProfile(nextProfile: Partial<Profile>) {
+    setAppError("");
+    await apiRequest("/profile", {
+      token,
+      method: "PUT",
+      body: JSON.stringify(nextProfile),
+    });
+    await refreshData();
+  }
+
+  async function approveSchoolRequest(requestId: number) {
+    setAppError("");
+    await apiRequest(`/school/requests/${requestId}/approve`, { token, method: "POST" });
+    await refreshData();
+  }
+
+  async function rejectSchoolRequest(requestId: number) {
+    setAppError("");
+    await apiRequest(`/school/requests/${requestId}/reject`, { token, method: "POST" });
+    await refreshData();
+  }
+
+  async function removeSchoolMember(memberId: number) {
+    setAppError("");
+    if (!window.confirm("Исключить участника из учреждения?")) {
+      return;
+    }
+    await apiRequest(`/school/members/${memberId}`, { token, method: "DELETE" });
     await refreshData();
   }
 
@@ -325,9 +393,23 @@ function App() {
         />
       ) : null}
 
+      {user.role === "school" && dashboard?.role === "school" && schoolData ? (
+        <SchoolWorkspace
+          dashboard={dashboard}
+          data={schoolData}
+          profile={profile}
+          onSaveProfile={saveProfile}
+          onApproveRequest={approveSchoolRequest}
+          onRejectRequest={rejectSchoolRequest}
+          onRemoveMember={removeSchoolMember}
+        />
+      ) : null}
+
       {user.role === "teacher" && dashboard?.role === "teacher" ? (
         <TeacherWorkspace
           dashboard={dashboard}
+          profile={profile}
+          userJoinRequests={userJoinRequests}
           subjects={subjects}
           groups={groups}
           tasks={tasks}
@@ -371,12 +453,18 @@ function App() {
             solution: task.solution ?? "",
           })}
           onDeleteTask={deleteTask}
+          schoolCode={schoolCode}
+          onSchoolCodeChange={setSchoolCode}
+          onSchoolJoinSubmit={requestSchoolJoin}
+          onSaveProfile={saveProfile}
         />
       ) : null}
 
       {user.role === "student" && dashboard?.role === "student" ? (
         <StudentWorkspace
           dashboard={dashboard}
+          profile={profile}
+          userJoinRequests={userJoinRequests}
           teachers={teachers}
           subjects={subjects}
           tasks={visibleTasks}
@@ -396,10 +484,14 @@ function App() {
             setAttemptResult(null);
           }}
           onAttachTeacher={attachTeacher}
+          schoolCode={schoolCode}
+          onSchoolCodeChange={setSchoolCode}
+          onSchoolJoinSubmit={requestSchoolJoin}
           onAnswerChange={setAnswer}
           onSubmitAnswer={submitAnswer}
           onChatInputChange={setChatInput}
           onSendChatMessage={sendChatMessage}
+          onSaveProfile={saveProfile}
         />
       ) : null}
     </main>

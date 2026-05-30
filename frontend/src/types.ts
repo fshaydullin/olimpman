@@ -1,6 +1,6 @@
 import type { FormEvent } from "react";
 
-export type Role = "student" | "teacher" | "admin";
+export type Role = "student" | "teacher" | "admin" | "school";
 export type AuthMode = "login" | "register";
 export type SubjectFilter = number | "all";
 
@@ -9,6 +9,10 @@ export type User = {
   name: string;
   email: string;
   role: Role;
+  avatar_url?: string;
+  birth_date?: string;
+  phone?: string;
+  bio?: string;
   created_at: string;
 };
 
@@ -16,6 +20,68 @@ export type Teacher = {
   id: number;
   name: string;
   email: string;
+};
+
+export type School = {
+  id: number;
+  name: string;
+  email: string;
+  code: string;
+  avatar_url?: string;
+  phone?: string;
+  address?: string;
+  description?: string;
+  created_at: string;
+};
+
+export type SchoolMember = {
+  id: number;
+  name: string;
+  email: string;
+  created_at: string;
+};
+
+export type SchoolJoinRequest = {
+  id: number;
+  school_id: number;
+  user_id: number;
+  user_name: string;
+  user_email: string;
+  user_role: "student" | "teacher";
+  user_avatar_url: string;
+  user_birth_date: string;
+  user_phone: string;
+  user_bio: string;
+  status: "pending" | "approved" | "rejected";
+  created_at: string;
+};
+
+export type UserJoinRequest = {
+  id: number;
+  school_id: number;
+  school_name: string;
+  school_email: string;
+  school_code: string;
+  school_avatar_url: string;
+  status: "pending" | "approved" | "rejected";
+  created_at: string;
+};
+
+export type Profile = {
+  id: number;
+  name: string;
+  email: string;
+  role?: Role;
+  code?: string;
+  school_id?: number | null;
+  school_name?: string | null;
+  avatar_url?: string;
+  birth_date?: string;
+  phone?: string;
+  bio?: string;
+  address?: string;
+  description?: string;
+  created_at: string;
 };
 
 export type Subject = {
@@ -67,6 +133,7 @@ export type Attempt = {
 export type StudentDashboard = {
   role: "student";
   teacher?: Teacher;
+  school?: Pick<School, "id" | "name" | "email" | "code"> | null;
   subjectStats: Array<{
     id: number;
     title: string;
@@ -89,6 +156,7 @@ export type StudentDashboard = {
 
 export type TeacherDashboard = {
   role: "teacher";
+  school?: Pick<School, "id" | "name" | "email" | "code"> | null;
   totals: {
     subjects: number;
     groups: number;
@@ -111,6 +179,16 @@ export type TeacherDashboard = {
   }>;
 };
 
+export type SchoolDashboard = {
+  role: "school";
+  school: School;
+  totals: {
+    teachers: number;
+    students: number;
+    pending: number;
+  };
+};
+
 export type AdminDashboard = {
   role: "admin";
   totals: {
@@ -120,13 +198,21 @@ export type AdminDashboard = {
   };
 };
 
-export type Dashboard = StudentDashboard | TeacherDashboard | AdminDashboard;
+export type Dashboard = StudentDashboard | TeacherDashboard | AdminDashboard | SchoolDashboard;
+
+export type SchoolWorkspaceData = {
+  school: School;
+  teacherRequests: SchoolJoinRequest[];
+  studentRequests: SchoolJoinRequest[];
+  teachers: SchoolMember[];
+  students: SchoolMember[];
+};
 
 export type AdminUser = {
   id: number;
   name: string;
   email: string;
-  role: Exclude<Role, "admin">;
+  role: Exclude<Role, "admin" | "school">;
   created_at: string;
   subjects_count: number;
   tasks_count: number;

@@ -4,13 +4,18 @@ import express, { type NextFunction, type Request, type Response } from "express
 import { open, type Database } from "sqlite";
 import sqlite3 from "sqlite3";
 
-type Role = "student" | "teacher" | "admin";
+type Role = "student" | "teacher" | "admin" | "school";
 
 type User = {
   id: number;
   name: string;
   email: string;
   role: Role;
+  school_id?: number | null;
+  avatar_url?: string;
+  birth_date?: string;
+  phone?: string;
+  bio?: string;
   password_hash: string;
   created_at: string;
 };
@@ -36,6 +41,34 @@ type AdminAccount = {
   username: string;
   name: string;
   password_hash: string;
+  created_at: string;
+};
+
+type SchoolAccount = {
+  id: number;
+  name: string;
+  email: string;
+  code: string;
+  avatar_url?: string;
+  phone?: string;
+  address?: string;
+  description?: string;
+  password_hash: string;
+  created_at: string;
+};
+
+type JoinRequestRow = {
+  id: number;
+  school_id: number;
+  user_id: number;
+  user_name: string;
+  user_email: string;
+  user_role: Exclude<Role, "admin" | "school">;
+  user_avatar_url: string;
+  user_birth_date: string;
+  user_phone: string;
+  user_bio: string;
+  status: "pending" | "approved" | "rejected";
   created_at: string;
 };
 
@@ -103,8 +136,12 @@ function asyncHandler(
   };
 }
 
-function isRole(value: unknown): value is Exclude<Role, "admin"> {
+function isUserRole(value: unknown): value is Exclude<Role, "admin" | "school"> {
   return value === "student" || value === "teacher";
+}
+
+function isRegisterRole(value: unknown): value is Exclude<Role, "admin"> {
+  return value === "student" || value === "teacher" || value === "school";
 }
 
 function isEmailLike(value: string) {
@@ -125,8 +162,19 @@ function normalizeAnswer(value: string) {
   return value.replace(/\s+/g, " ").trim().toLowerCase();
 }
 
+function generateSchoolCode() {
+  return crypto.randomUUID().slice(0, 8).toUpperCase();
+}
+
 function optionalString(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
+}
+
+async function ensureColumn(table: string, column: string, definition: string) {
+  const columns = await db.all<{ name: string }[]>(`PRAGMA table_info(${table})`);
+  if (!columns.some((item) => item.name === column)) {
+    await db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
 }
 
 async function hashPassword(password: string) {
@@ -175,6 +223,12 @@ async function createAdminSession() {
   return token;
 }
 
+async function createSchoolSession(schoolId: number) {
+  const token = crypto.randomBytes(32).toString("hex");
+  await db.run("INSERT INTO school_sessions (token, school_id) VALUES (?, ?)", token, schoolId);
+  return token;
+}
+
 async function getStudentTeacherId(studentId: number) {
   const row = await db.get<{ teacher_id: number }>(
     "SELECT teacher_id FROM student_teacher WHERE student_id = ?",
@@ -208,6 +262,26 @@ const requireAuth = asyncHandler(async (req: AuthRequest, res, next) => {
       email: "admin",
       role: "admin",
       created_at: adminSession.created_at,
+    };
+    next();
+    return;
+  }
+
+  const school = await db.get<Omit<SchoolAccount, "password_hash">>(
+    `SELECT schools.id, schools.name, schools.email, schools.code, schools.created_at
+     FROM school_sessions
+     JOIN schools ON schools.id = school_sessions.school_id
+     WHERE school_sessions.token = ?`,
+    token,
+  );
+
+  if (school) {
+    req.user = {
+      id: school.id,
+      name: school.name,
+      email: school.email,
+      role: "school",
+      created_at: school.created_at,
     };
     next();
     return;
@@ -277,9 +351,32 @@ async function initDb() {
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS schools (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      name TEXT NOT NULL,
+      email TEXT NOT NULL UNIQUE,
+      code TEXT NOT NULL UNIQUE,
+      password_hash TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS school_sessions (
+      token TEXT PRIMARY KEY,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
     CREATE TABLE IF NOT EXISTS student_teacher (
       student_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
       teacher_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS join_requests (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      school_id INTEGER NOT NULL REFERENCES schools(id) ON DELETE CASCADE,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected')),
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
@@ -324,9 +421,22 @@ async function initDb() {
     );
   `);
 
+  await migrateSchoolMemberships();
   await migrateTaskGroups();
   await ensureAdminAccount();
   await seedDb();
+}
+
+async function migrateSchoolMemberships() {
+  await ensureColumn("users", "school_id", "INTEGER");
+  await ensureColumn("users", "avatar_url", "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn("users", "birth_date", "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn("users", "phone", "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn("users", "bio", "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn("schools", "avatar_url", "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn("schools", "phone", "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn("schools", "address", "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn("schools", "description", "TEXT NOT NULL DEFAULT ''");
 }
 
 async function migrateTaskGroups() {
@@ -487,17 +597,64 @@ app.post(
     const name = requiredString(req.body.name, "name", 2);
     const email = requiredString(req.body.email, "email", 5).toLowerCase();
     const password = requiredString(req.body.password, "password", 6);
-    const role = req.body.role;
-    if (!isEmailLike(email)) {
-      res.status(400).json({ message: "Введите почту в формате name@example.com" });
+  const role = req.body.role;
+  if (!isEmailLike(email)) {
+    res.status(400).json({ message: "Введите почту в формате name@example.com" });
+    return;
+  }
+    if (!isRegisterRole(role)) {
+      res.status(400).json({ message: "Выберите роль ученика, учителя или учреждения" });
       return;
     }
-    if (!isRole(role)) {
-      res.status(400).json({ message: "Выберите роль ученика или учителя" });
+    const emailInUsers = await db.get("SELECT id FROM users WHERE email = ?", email);
+    const emailInSchools = await db.get("SELECT id FROM schools WHERE email = ?", email);
+    if (emailInUsers || emailInSchools) {
+      res.status(409).json({ message: "Аккаунт с такой почтой уже есть" });
       return;
     }
 
     const passwordHash = await hashPassword(password);
+    if (role === "school") {
+      let code = generateSchoolCode();
+      while (await db.get("SELECT id FROM schools WHERE code = ?", code)) {
+        code = generateSchoolCode();
+      }
+
+      try {
+        const result = await db.run(
+          "INSERT INTO schools (name, email, code, password_hash) VALUES (?, ?, ?, ?)",
+          name,
+          email,
+          code,
+          passwordHash,
+        );
+        const school = await db.get<SchoolAccount>("SELECT * FROM schools WHERE id = ?", result.lastID);
+        if (!school) {
+          res.status(500).json({ message: "Не удалось создать учреждение" });
+          return;
+        }
+
+        const token = await createSchoolSession(school.id);
+        res.status(201).json({
+          token,
+          user: {
+            id: school.id,
+            name: school.name,
+            email: school.email,
+            role: "school",
+            created_at: school.created_at,
+          },
+        });
+        return;
+      } catch (error) {
+        if (String(error).includes("UNIQUE")) {
+          res.status(409).json({ message: "Учреждение с такой почтой уже есть" });
+          return;
+        }
+        throw error;
+      }
+    }
+
     try {
       const result = await db.run(
         "INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, ?)",
@@ -556,20 +713,328 @@ app.post(
     }
 
     const user = await db.get<User>("SELECT * FROM users WHERE email = ?", login);
+    if (user) {
+      if (!(await verifyPassword(password, user.password_hash))) {
+        res.status(401).json({ message: "Неверная почта или пароль" });
+        return;
+      }
 
-    if (!user || !(await verifyPassword(password, user.password_hash))) {
+      const token = await createSession(user.id);
+      res.json({ token, user: await publicUser(user) });
+      return;
+    }
+
+    const school = await db.get<SchoolAccount>("SELECT * FROM schools WHERE email = ?", login);
+    if (!school || !(await verifyPassword(password, school.password_hash))) {
       res.status(401).json({ message: "Неверная почта или пароль" });
       return;
     }
 
-    const token = await createSession(user.id);
-    res.json({ token, user: await publicUser(user) });
+    const token = await createSchoolSession(school.id);
+    res.json({
+      token,
+      user: {
+        id: school.id,
+        name: school.name,
+        email: school.email,
+        role: "school",
+        created_at: school.created_at,
+      },
+    });
   }),
 );
 
 app.get("/api/me", requireAuth, (req: AuthRequest, res) => {
   res.json({ user: req.user });
 });
+
+app.get(
+  "/api/profile",
+  requireAuth,
+  asyncHandler(async (req: AuthRequest, res) => {
+    if (req.user?.role === "school") {
+      const profile = await db.get(
+        `SELECT id, name, email, code, avatar_url, phone, address, description, created_at
+         FROM schools
+         WHERE id = ?`,
+        req.user.id,
+      );
+      res.json({ profile });
+      return;
+    }
+
+    if (isUserRole(req.user?.role)) {
+      const profile = await db.get(
+        `SELECT users.id,
+                users.name,
+                users.email,
+                users.role,
+                users.school_id,
+                users.avatar_url,
+                users.birth_date,
+                users.phone,
+                users.bio,
+                users.created_at,
+                schools.name as school_name
+         FROM users
+         LEFT JOIN schools ON schools.id = users.school_id
+         WHERE users.id = ?`,
+        req.user.id,
+      );
+      res.json({ profile });
+      return;
+    }
+
+    res.json({ profile: req.user });
+  }),
+);
+
+app.put(
+  "/api/profile",
+  requireAuth,
+  asyncHandler(async (req: AuthRequest, res) => {
+    const name = optionalString(req.body.name) || req.user?.name || "";
+    const avatarUrl = optionalString(req.body.avatar_url);
+    const phone = optionalString(req.body.phone);
+
+    if (req.user?.role === "school") {
+      await db.run(
+        `UPDATE schools
+         SET name = ?, avatar_url = ?, phone = ?, address = ?, description = ?
+         WHERE id = ?`,
+        name,
+        avatarUrl,
+        phone,
+        optionalString(req.body.address),
+        optionalString(req.body.description),
+        req.user.id,
+      );
+      res.json({ ok: true });
+      return;
+    }
+
+    if (isUserRole(req.user?.role)) {
+      await db.run(
+        `UPDATE users
+         SET name = ?, avatar_url = ?, birth_date = ?, phone = ?, bio = ?
+         WHERE id = ?`,
+        name,
+        avatarUrl,
+        optionalString(req.body.birth_date),
+        phone,
+        optionalString(req.body.bio),
+        req.user.id,
+      );
+      res.json({ ok: true });
+      return;
+    }
+
+    res.status(403).json({ message: "Профиль этой роли нельзя редактировать" });
+  }),
+);
+
+app.get(
+  "/api/school/dashboard",
+  requireAuth,
+  requireRole("school"),
+  asyncHandler(async (req: AuthRequest, res) => {
+    const school = await db.get<Omit<SchoolAccount, "password_hash">>(
+      "SELECT id, name, email, code, created_at FROM schools WHERE id = ?",
+      req.user?.id,
+    );
+    const requests = await db.all<JoinRequestRow[]>(
+      `SELECT join_requests.id,
+              join_requests.school_id,
+              join_requests.user_id,
+              users.name as user_name,
+              users.email as user_email,
+              users.role as user_role,
+              users.avatar_url as user_avatar_url,
+              users.birth_date as user_birth_date,
+              users.phone as user_phone,
+              users.bio as user_bio,
+              join_requests.status,
+              join_requests.created_at
+       FROM join_requests
+       JOIN users ON users.id = join_requests.user_id
+       WHERE join_requests.school_id = ? AND join_requests.status = 'pending'
+       ORDER BY join_requests.created_at DESC`,
+      req.user?.id,
+    );
+    const teachers = await db.all(
+      `SELECT id, name, email, created_at
+       FROM users
+       WHERE school_id = ? AND role = 'teacher'
+       ORDER BY name`,
+      req.user?.id,
+    );
+    const students = await db.all(
+      `SELECT id, name, email, created_at
+       FROM users
+       WHERE school_id = ? AND role = 'student'
+       ORDER BY name`,
+      req.user?.id,
+    );
+
+    res.json({
+      school,
+      teacherRequests: requests.filter((request) => request.user_role === "teacher"),
+      studentRequests: requests.filter((request) => request.user_role === "student"),
+      teachers,
+      students,
+    });
+  }),
+);
+
+app.post(
+  "/api/school/join-request",
+  requireAuth,
+  asyncHandler(async (req: AuthRequest, res) => {
+    if (!isUserRole(req.user?.role)) {
+      res.status(403).json({ message: "Заявки доступны только ученикам и учителям" });
+      return;
+    }
+
+    const code = requiredString(req.body.code, "code", 4).toUpperCase();
+    const school = await db.get<SchoolAccount>("SELECT * FROM schools WHERE code = ?", code);
+    if (!school) {
+      res.status(404).json({ message: "Учреждение с таким кодом не найдено" });
+      return;
+    }
+
+    const currentUser = await db.get<{ school_id: number | null }>(
+      "SELECT school_id FROM users WHERE id = ?",
+      req.user.id,
+    );
+    if (currentUser?.school_id) {
+      res.status(409).json({ message: "Вы уже состоите в образовательном учреждении" });
+      return;
+    }
+
+    const pending = await db.get(
+      `SELECT id FROM join_requests
+       WHERE user_id = ? AND status = 'pending'`,
+      req.user.id,
+    );
+    if (pending) {
+      res.status(409).json({ message: "У вас уже есть заявка на рассмотрении" });
+      return;
+    }
+
+    await db.run(
+      "INSERT INTO join_requests (school_id, user_id) VALUES (?, ?)",
+      school.id,
+      req.user.id,
+    );
+    res.status(201).json({ ok: true });
+  }),
+);
+
+app.get(
+  "/api/school/join-requests",
+  requireAuth,
+  asyncHandler(async (req: AuthRequest, res) => {
+    if (!isUserRole(req.user?.role)) {
+      res.status(403).json({ message: "Заявки доступны только ученикам и учителям" });
+      return;
+    }
+
+    const requests = await db.all(
+      `SELECT join_requests.id,
+              join_requests.school_id,
+              schools.name as school_name,
+              schools.email as school_email,
+              schools.code as school_code,
+              schools.avatar_url as school_avatar_url,
+              join_requests.status,
+              join_requests.created_at
+       FROM join_requests
+       JOIN schools ON schools.id = join_requests.school_id
+       WHERE join_requests.user_id = ?
+       ORDER BY join_requests.created_at DESC`,
+      req.user.id,
+    );
+
+    res.json({ requests });
+  }),
+);
+
+app.post(
+  "/api/school/requests/:id/approve",
+  requireAuth,
+  requireRole("school"),
+  asyncHandler(async (req: AuthRequest, res) => {
+    const requestId = Number(req.params.id);
+    const request = await db.get<JoinRequestRow>(
+      `SELECT join_requests.id,
+              join_requests.school_id,
+              join_requests.user_id,
+              users.name as user_name,
+              users.email as user_email,
+              users.role as user_role,
+              join_requests.status,
+              join_requests.created_at
+       FROM join_requests
+       JOIN users ON users.id = join_requests.user_id
+       WHERE join_requests.id = ? AND join_requests.school_id = ? AND join_requests.status = 'pending'`,
+      requestId,
+      req.user?.id,
+    );
+    if (!request) {
+      res.status(404).json({ message: "Заявка не найдена" });
+      return;
+    }
+
+    await db.run("UPDATE users SET school_id = ? WHERE id = ?", req.user?.id, request.user_id);
+    await db.run("UPDATE join_requests SET status = 'approved' WHERE id = ?", requestId);
+    await db.run(
+      "UPDATE join_requests SET status = 'rejected' WHERE user_id = ? AND status = 'pending'",
+      request.user_id,
+    );
+    res.json({ ok: true });
+  }),
+);
+
+app.post(
+  "/api/school/requests/:id/reject",
+  requireAuth,
+  requireRole("school"),
+  asyncHandler(async (req: AuthRequest, res) => {
+    const requestId = Number(req.params.id);
+    const result = await db.run(
+      "UPDATE join_requests SET status = 'rejected' WHERE id = ? AND school_id = ? AND status = 'pending'",
+      requestId,
+      req.user?.id,
+    );
+    if (!result.changes) {
+      res.status(404).json({ message: "Заявка не найдена" });
+      return;
+    }
+    res.json({ ok: true });
+  }),
+);
+
+app.delete(
+  "/api/school/members/:id",
+  requireAuth,
+  requireRole("school"),
+  asyncHandler(async (req: AuthRequest, res) => {
+    const userId = Number(req.params.id);
+    const member = await db.get<{ id: number; role: string }>(
+      "SELECT id, role FROM users WHERE id = ? AND school_id = ?",
+      userId,
+      req.user?.id,
+    );
+    if (!member) {
+      res.status(404).json({ message: "Участник учреждения не найден" });
+      return;
+    }
+
+    await db.run("UPDATE users SET school_id = NULL WHERE id = ?", userId);
+    await db.run("DELETE FROM student_teacher WHERE student_id = ? OR teacher_id = ?", userId, userId);
+    res.json({ ok: true });
+  }),
+);
 
 app.get(
   "/api/admin/users",
@@ -624,12 +1089,27 @@ app.delete(
 app.get(
   "/api/teachers",
   requireAuth,
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req: AuthRequest, res) => {
+    let schoolId: number | null = null;
+    if (req.user?.role === "student") {
+      const student = await db.get<{ school_id: number | null }>(
+        "SELECT school_id FROM users WHERE id = ?",
+        req.user.id,
+      );
+      schoolId = student?.school_id ?? null;
+      if (!schoolId) {
+        res.json({ teachers: [] });
+        return;
+      }
+    }
+
     const teachers = await db.all(
       `SELECT id, name, email
        FROM users
-       WHERE role = 'teacher'
+       WHERE role = 'teacher' AND (? IS NULL OR school_id = ?)
        ORDER BY name`,
+      schoolId,
+      schoolId,
     );
     res.json({ teachers });
   }),
@@ -641,9 +1121,22 @@ app.post(
   requireRole("student"),
   asyncHandler(async (req: AuthRequest, res) => {
     const teacherId = Number(req.body.teacherId);
-    const teacher = await db.get("SELECT id FROM users WHERE id = ? AND role = 'teacher'", teacherId);
+    const student = await db.get<{ school_id: number | null }>(
+      "SELECT school_id FROM users WHERE id = ?",
+      req.user?.id,
+    );
+    if (!student?.school_id) {
+      res.status(400).json({ message: "Сначала вступите в образовательное учреждение" });
+      return;
+    }
+
+    const teacher = await db.get(
+      "SELECT id FROM users WHERE id = ? AND role = 'teacher' AND school_id = ?",
+      teacherId,
+      student.school_id,
+    );
     if (!teacher) {
-      res.status(404).json({ message: "Учитель не найден" });
+      res.status(404).json({ message: "Учитель не найден в вашем учреждении" });
       return;
     }
 
@@ -1108,7 +1601,33 @@ app.get(
       return;
     }
 
+    if (req.user?.role === "school") {
+      const school = await db.get<Omit<SchoolAccount, "password_hash">>(
+        "SELECT id, name, email, code, created_at FROM schools WHERE id = ?",
+        req.user.id,
+      );
+      const totals = await db.get(
+        `SELECT
+           (SELECT COUNT(*) FROM users WHERE school_id = ? AND role = 'teacher') as teachers,
+           (SELECT COUNT(*) FROM users WHERE school_id = ? AND role = 'student') as students,
+           (SELECT COUNT(*) FROM join_requests WHERE school_id = ? AND status = 'pending') as pending
+        `,
+        req.user.id,
+        req.user.id,
+        req.user.id,
+      );
+      res.json({ role: "school", school, totals });
+      return;
+    }
+
     if (req.user?.role === "teacher") {
+      const school = await db.get(
+        `SELECT schools.id, schools.name, schools.email, schools.code
+         FROM users
+         LEFT JOIN schools ON schools.id = users.school_id
+         WHERE users.id = ?`,
+        req.user.id,
+      );
       const students = await db.all(
         `SELECT users.id,
                 users.name,
@@ -1153,10 +1672,17 @@ app.get(
          WHERE users.id = ?`,
         req.user.id,
       );
-      res.json({ role: "teacher", totals, students, weakTasks });
+      res.json({ role: "teacher", school, totals, students, weakTasks });
       return;
     }
 
+    const school = await db.get(
+      `SELECT schools.id, schools.name, schools.email, schools.code
+       FROM users
+       LEFT JOIN schools ON schools.id = users.school_id
+       WHERE users.id = ?`,
+      req.user?.id,
+    );
     const teacher = await db.get<{ id: number; name: string; email: string }>(
       `SELECT users.id, users.name, users.email
        FROM student_teacher
@@ -1167,6 +1693,7 @@ app.get(
     if (!teacher) {
       res.json({
         role: "student",
+        school,
         teacher: null,
         subjectStats: [],
         recentAttempts: [],
@@ -1231,7 +1758,7 @@ app.get(
       req.user?.id,
       teacher.id,
     );
-    res.json({ role: "student", teacher, subjectStats, recentAttempts, weakTasks, totals });
+    res.json({ role: "student", school, teacher, subjectStats, recentAttempts, weakTasks, totals });
   }),
 );
 

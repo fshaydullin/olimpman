@@ -12,13 +12,22 @@ export function TopBar({ user, onLogout }: TopBarProps) {
     student: "Ученик",
     teacher: "Учитель",
     admin: "Администратор",
+    school: "Учреждение",
   }[user.role];
 
   return (
     <header className="topbar">
       <div>
         <BrandMark compact />
-        <p>{user.role === "student" ? "Кабинет ученика" : user.role === "teacher" ? "Кабинет учителя" : "Админская панель"}</p>
+        <p>
+          {user.role === "student"
+            ? "Кабинет ученика"
+            : user.role === "teacher"
+              ? "Кабинет учителя"
+              : user.role === "school"
+                ? "Кабинет учреждения"
+                : "Админская панель"}
+        </p>
       </div>
       <div className="profile-pill">
         <span>{user.name}</span>

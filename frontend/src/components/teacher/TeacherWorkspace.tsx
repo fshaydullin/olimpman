@@ -1,5 +1,6 @@
 import type {
   AsyncFormHandler,
+  Profile,
   Subject,
   SubjectFormState,
   Task,
@@ -7,7 +8,11 @@ import type {
   TaskGroupFormState,
   TaskFormState,
   TeacherDashboard,
+  UserJoinRequest,
 } from "../../types";
+import { CommunicationCenter } from "../communications/CommunicationCenter";
+import { SchoolJoinPanel } from "../common/SchoolJoinPanel";
+import { ProfilePanel } from "../profile/ProfilePanel";
 import { StudentsPanel } from "./StudentsPanel";
 import { SubjectForm } from "./SubjectForm";
 import { TaskBank } from "./TaskBank";
@@ -18,6 +23,8 @@ import { WeakTasksPanel } from "./WeakTasksPanel";
 
 type TeacherWorkspaceProps = {
   dashboard: TeacherDashboard;
+  profile: Profile | null;
+  userJoinRequests: UserJoinRequest[];
   subjects: Subject[];
   groups: TaskGroup[];
   tasks: Task[];
@@ -39,10 +46,16 @@ type TeacherWorkspaceProps = {
   onDeleteGroup: (groupId: number) => Promise<void>;
   onEditTask: (task: Task) => void;
   onDeleteTask: (taskId: number) => Promise<void>;
+  schoolCode: string;
+  onSchoolCodeChange: (value: string) => void;
+  onSchoolJoinSubmit: AsyncFormHandler;
+  onSaveProfile: (profile: Partial<Profile>) => Promise<void>;
 };
 
 export function TeacherWorkspace({
   dashboard,
+  profile,
+  userJoinRequests,
   subjects,
   groups,
   tasks,
@@ -64,10 +77,21 @@ export function TeacherWorkspace({
   onDeleteGroup,
   onEditTask,
   onDeleteTask,
+  schoolCode,
+  onSchoolCodeChange,
+  onSchoolJoinSubmit,
+  onSaveProfile,
 }: TeacherWorkspaceProps) {
   return (
     <div className="workspace teacher-grid">
       <TeacherOverview dashboard={dashboard} />
+      <ProfilePanel profile={profile} role="teacher" onSave={onSaveProfile} />
+      <SchoolJoinPanel
+        code={schoolCode}
+        onCodeChange={onSchoolCodeChange}
+        onSubmit={onSchoolJoinSubmit}
+      />
+      <CommunicationCenter mode="user" userRequests={userJoinRequests} />
       <SubjectForm value={subjectForm} onChange={onSubjectFormChange} onSubmit={onCreateSubject} onReset={onResetSubjectForm} />
       <TaskGroupForm subjects={subjects} value={groupForm} onChange={onGroupFormChange} onSubmit={onCreateGroup} onReset={onResetGroupForm} />
       <TaskForm subjects={subjects} groups={groups} value={taskForm} onChange={onTaskFormChange} onSubmit={onCreateTask} onReset={onResetTaskForm} />
