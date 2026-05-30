@@ -16,6 +16,8 @@ import type {
   SubjectFilter,
   SubjectFormState,
   Task,
+  TaskGroup,
+  TaskGroupFormState,
   TaskFormState,
   Teacher,
   User,
@@ -35,8 +37,15 @@ const emptySubjectForm: SubjectFormState = {
   description: "",
 };
 
+const emptyGroupForm: TaskGroupFormState = {
+  subjectId: "",
+  title: "",
+  description: "",
+};
+
 const emptyTaskForm: TaskFormState = {
   subjectId: "",
+  groupId: "",
   title: "",
   difficulty: "средняя",
   statement: "",
@@ -49,6 +58,7 @@ function App() {
   const [user, setUser] = useState<User | null>(null);
   const [teachers, setTeachers] = useState<Teacher[]>([]);
   const [subjects, setSubjects] = useState<Subject[]>([]);
+  const [groups, setGroups] = useState<TaskGroup[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [adminUsers, setAdminUsers] = useState<AdminUser[]>([]);
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
@@ -62,6 +72,7 @@ function App() {
   const [chatInput, setChatInput] = useState("");
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(initialChatMessages);
   const [subjectForm, setSubjectForm] = useState<SubjectFormState>(emptySubjectForm);
+  const [groupForm, setGroupForm] = useState<TaskGroupFormState>(emptyGroupForm);
   const [taskForm, setTaskForm] = useState<TaskFormState>(emptyTaskForm);
 
   const visibleTasks = useMemo(() => {
@@ -86,10 +97,16 @@ function App() {
     setUser(data.user);
     setTeachers(data.teachers);
     setSubjects(data.subjects);
+    setGroups(data.groups);
     setTasks(data.tasks);
     setDashboard(data.dashboard);
     setAdminUsers(data.user.role === "admin" ? await loadAdminUsers(nextToken) : []);
     setTaskForm((current) => ({
+      ...current,
+      subjectId: current.subjectId || String(data.subjects[0]?.id ?? ""),
+      groupId: current.groupId || String(data.groups[0]?.id ?? ""),
+    }));
+    setGroupForm((current) => ({
       ...current,
       subjectId: current.subjectId || String(data.subjects[0]?.id ?? ""),
     }));
@@ -143,6 +160,7 @@ function App() {
     setUser(null);
     setDashboard(null);
     setAdminUsers([]);
+    setGroups([]);
     setAttemptResult(null);
     setChatMessages(initialChatMessages);
   }
@@ -160,30 +178,77 @@ function App() {
   async function createSubject(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setAppError("");
-    await apiRequest("/subjects", {
+    await apiRequest(subjectForm.id ? `/subjects/${subjectForm.id}` : "/subjects", {
       token,
-      method: "POST",
+      method: subjectForm.id ? "PUT" : "POST",
       body: JSON.stringify(subjectForm),
     });
     setSubjectForm(emptySubjectForm);
     await refreshData();
   }
 
+  async function deleteSubject(subjectId: number) {
+    setAppError("");
+    if (!window.confirm("Удалить предмет вместе со всеми группами и задачами?")) {
+      return;
+    }
+    await apiRequest(`/subjects/${subjectId}`, { token, method: "DELETE" });
+    setSubjectForm(emptySubjectForm);
+    await refreshData();
+  }
+
+  async function createGroup(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setAppError("");
+    await apiRequest(groupForm.id ? `/task-groups/${groupForm.id}` : "/task-groups", {
+      token,
+      method: groupForm.id ? "PUT" : "POST",
+      body: JSON.stringify({
+        ...groupForm,
+        subjectId: Number(groupForm.subjectId),
+      }),
+    });
+    setGroupForm({ ...emptyGroupForm, subjectId: groupForm.subjectId });
+    await refreshData();
+  }
+
+  async function deleteGroup(groupId: number) {
+    setAppError("");
+    if (!window.confirm("Удалить группу вместе со всеми задачами внутри?")) {
+      return;
+    }
+    await apiRequest(`/task-groups/${groupId}`, { token, method: "DELETE" });
+    setGroupForm(emptyGroupForm);
+    await refreshData();
+  }
+
   async function createTask(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setAppError("");
-    await apiRequest("/tasks", {
+    await apiRequest(taskForm.id ? `/tasks/${taskForm.id}` : "/tasks", {
       token,
-      method: "POST",
+      method: taskForm.id ? "PUT" : "POST",
       body: JSON.stringify({
         ...taskForm,
         subjectId: Number(taskForm.subjectId),
+        groupId: Number(taskForm.groupId),
       }),
     });
     setTaskForm((current) => ({
       ...emptyTaskForm,
       subjectId: current.subjectId,
+      groupId: current.groupId,
     }));
+    await refreshData();
+  }
+
+  async function deleteTask(taskId: number) {
+    setAppError("");
+    if (!window.confirm("Удалить задачу?")) {
+      return;
+    }
+    await apiRequest(`/tasks/${taskId}`, { token, method: "DELETE" });
+    setTaskForm(emptyTaskForm);
     await refreshData();
   }
 
@@ -264,13 +329,48 @@ function App() {
         <TeacherWorkspace
           dashboard={dashboard}
           subjects={subjects}
+          groups={groups}
           tasks={tasks}
           subjectForm={subjectForm}
+          groupForm={groupForm}
           taskForm={taskForm}
           onSubjectFormChange={setSubjectForm}
+          onGroupFormChange={setGroupForm}
           onTaskFormChange={setTaskForm}
           onCreateSubject={createSubject}
+          onCreateGroup={createGroup}
           onCreateTask={createTask}
+          onResetSubjectForm={() => setSubjectForm(emptySubjectForm)}
+          onResetGroupForm={() => setGroupForm({ ...emptyGroupForm, subjectId: subjects[0] ? String(subjects[0].id) : "" })}
+          onResetTaskForm={() => setTaskForm({
+            ...emptyTaskForm,
+            subjectId: subjects[0] ? String(subjects[0].id) : "",
+            groupId: groups[0] ? String(groups[0].id) : "",
+          })}
+          onEditSubject={(subject) => setSubjectForm({
+            id: subject.id,
+            title: subject.title,
+            description: subject.description,
+          })}
+          onDeleteSubject={deleteSubject}
+          onEditGroup={(group) => setGroupForm({
+            id: group.id,
+            subjectId: String(group.subject_id),
+            title: group.title,
+            description: group.description,
+          })}
+          onDeleteGroup={deleteGroup}
+          onEditTask={(task) => setTaskForm({
+            id: task.id,
+            subjectId: String(task.subject_id),
+            groupId: String(task.group_id ?? ""),
+            title: task.title,
+            difficulty: task.difficulty,
+            statement: task.statement,
+            answer: task.answer ?? "",
+            solution: task.solution ?? "",
+          })}
+          onDeleteTask={deleteTask}
         />
       ) : null}
 

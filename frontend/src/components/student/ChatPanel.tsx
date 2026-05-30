@@ -23,7 +23,6 @@ export function ChatPanel({ messages, input, onInputChange, onSendMessage }: Cha
         <input
           value={input}
           onChange={(event) => onInputChange(event.target.value)}
-          placeholder="Где возникло затруднение?"
         />
         <button type="submit" title="Отправить">
           <Send size={17} />

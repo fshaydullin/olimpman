@@ -46,12 +46,26 @@ type SubjectRow = {
   teacher_id: number;
   teacher_name: string;
   task_count: number;
+  group_count: number;
+};
+
+type TaskGroupRow = {
+  id: number;
+  subject_id: number;
+  subject_title: string;
+  teacher_id: number;
+  title: string;
+  description: string;
+  task_count: number;
+  created_at: string;
 };
 
 type TaskRow = {
   id: number;
   subject_id: number;
   subject_title: string;
+  group_id: number | null;
+  group_title: string | null;
   teacher_id: number;
   title: string;
   statement: string;
@@ -111,6 +125,10 @@ function normalizeAnswer(value: string) {
   return value.replace(/\s+/g, " ").trim().toLowerCase();
 }
 
+function optionalString(value: unknown) {
+  return typeof value === "string" ? value.trim() : "";
+}
+
 async function hashPassword(password: string) {
   const salt = crypto.randomBytes(16).toString("hex");
   const hash = await new Promise<string>((resolve, reject) => {
@@ -155,6 +173,14 @@ async function createAdminSession() {
   const token = crypto.randomBytes(32).toString("hex");
   await db.run("INSERT INTO admin_sessions (token) VALUES (?)", token);
   return token;
+}
+
+async function getStudentTeacherId(studentId: number) {
+  const row = await db.get<{ teacher_id: number }>(
+    "SELECT teacher_id FROM student_teacher WHERE student_id = ?",
+    studentId,
+  );
+  return row?.teacher_id ?? null;
 }
 
 async function publicUser(user: User) {
@@ -265,9 +291,19 @@ async function initDb() {
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
 
+    CREATE TABLE IF NOT EXISTS task_groups (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+      teacher_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      title TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
     CREATE TABLE IF NOT EXISTS tasks (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       subject_id INTEGER NOT NULL REFERENCES subjects(id) ON DELETE CASCADE,
+      group_id INTEGER,
       teacher_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
       title TEXT NOT NULL,
       statement TEXT NOT NULL,
@@ -288,8 +324,41 @@ async function initDb() {
     );
   `);
 
+  await migrateTaskGroups();
   await ensureAdminAccount();
   await seedDb();
+}
+
+async function migrateTaskGroups() {
+  const columns = await db.all<{ name: string }[]>("PRAGMA table_info(tasks)");
+  const hasGroupId = columns.some((column) => column.name === "group_id");
+  if (!hasGroupId) {
+    await db.exec("ALTER TABLE tasks ADD COLUMN group_id INTEGER");
+  }
+
+  const subjects = await db.all<{ id: number; teacher_id: number }[]>(
+    "SELECT id, teacher_id FROM subjects",
+  );
+
+  for (const subject of subjects) {
+    const group = await db.get<{ id: number }>(
+      "SELECT id FROM task_groups WHERE subject_id = ? ORDER BY id LIMIT 1",
+      subject.id,
+    );
+    const groupId = group?.id ?? (await db.run(
+      "INSERT INTO task_groups (subject_id, teacher_id, title, description) VALUES (?, ?, ?, ?)",
+      subject.id,
+      subject.teacher_id,
+      "Основная группа задач",
+      "Автоматически созданная группа для существующих задач.",
+    )).lastID;
+
+    await db.run(
+      "UPDATE tasks SET group_id = ? WHERE subject_id = ? AND group_id IS NULL",
+      groupId,
+      subject.id,
+    );
+  }
 }
 
 async function ensureAdminAccount() {
@@ -355,11 +424,26 @@ async function seedDb() {
     "Алгоритмы, структуры данных и задачи на внимательную декомпозицию.",
     teacherId,
   );
+  const mathGroup = await db.run(
+    "INSERT INTO task_groups (subject_id, teacher_id, title, description) VALUES (?, ?, ?, ?)",
+    math.lastID,
+    teacherId,
+    "Задача 1. Олимпиада МФИ",
+    "Варианты по арифметике, комбинаторике и аккуратному подсчёту.",
+  );
+  const informaticsGroup = await db.run(
+    "INSERT INTO task_groups (subject_id, teacher_id, title, description) VALUES (?, ?, ?, ?)",
+    informatics.lastID,
+    teacherId,
+    "Задача 1. Алгоритмическая разминка",
+    "Варианты задач на базовые оценки и сравнения.",
+  );
 
   await db.run(
-    `INSERT INTO tasks (subject_id, teacher_id, title, statement, difficulty, answer, solution)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO tasks (subject_id, group_id, teacher_id, title, statement, difficulty, answer, solution)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     math.lastID,
+    mathGroup.lastID,
     teacherId,
     "Сумма делителей",
     "Найдите сумму всех положительных делителей числа 84.",
@@ -368,9 +452,10 @@ async function seedDb() {
     "Разложите 84 = 2^2 * 3 * 7. Сумма делителей равна (1+2+4)(1+3)(1+7)=224.",
   );
   await db.run(
-    `INSERT INTO tasks (subject_id, teacher_id, title, statement, difficulty, answer, solution)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO tasks (subject_id, group_id, teacher_id, title, statement, difficulty, answer, solution)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     math.lastID,
+    mathGroup.lastID,
     teacherId,
     "Раскраска вершин",
     "Сколько существует способов раскрасить 4 различные вершины квадрата в красный или синий цвет, если ровно две вершины должны быть красными?",
@@ -379,9 +464,10 @@ async function seedDb() {
     "Нужно выбрать 2 красные вершины из 4, порядок выбора не важен: C(4,2)=6.",
   );
   await db.run(
-    `INSERT INTO tasks (subject_id, teacher_id, title, statement, difficulty, answer, solution)
-     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO tasks (subject_id, group_id, teacher_id, title, statement, difficulty, answer, solution)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
     informatics.lastID,
+    informaticsGroup.lastID,
     teacherId,
     "Минимум сравнений",
     "Сколько сравнений в худшем случае нужно, чтобы найти минимум среди 9 различных чисел?",
@@ -575,19 +661,36 @@ app.post(
 app.get(
   "/api/subjects",
   requireAuth,
-  asyncHandler(async (_req, res) => {
+  asyncHandler(async (req: AuthRequest, res) => {
+    let teacherId: number | null = null;
+    if (req.user?.role === "teacher") {
+      teacherId = req.user.id;
+    }
+    if (req.user?.role === "student") {
+      teacherId = await getStudentTeacherId(req.user.id);
+      if (!teacherId) {
+        res.json({ subjects: [] });
+        return;
+      }
+    }
+
     const subjects = await db.all<SubjectRow[]>(
       `SELECT subjects.id,
               subjects.title,
               subjects.description,
               subjects.teacher_id,
               users.name as teacher_name,
-              COUNT(tasks.id) as task_count
+              COUNT(DISTINCT tasks.id) as task_count,
+              COUNT(DISTINCT task_groups.id) as group_count
        FROM subjects
        JOIN users ON users.id = subjects.teacher_id
        LEFT JOIN tasks ON tasks.subject_id = subjects.id
+       LEFT JOIN task_groups ON task_groups.subject_id = subjects.id
+       WHERE (? IS NULL OR subjects.teacher_id = ?)
        GROUP BY subjects.id
        ORDER BY subjects.created_at DESC`,
+      teacherId,
+      teacherId,
     );
     res.json({ subjects });
   }),
@@ -611,23 +714,208 @@ app.post(
   }),
 );
 
+app.put(
+  "/api/subjects/:id",
+  requireAuth,
+  requireRole("teacher"),
+  asyncHandler(async (req: AuthRequest, res) => {
+    const subjectId = Number(req.params.id);
+    const title = requiredString(req.body.title, "title", 2);
+    const description = optionalString(req.body.description);
+    const result = await db.run(
+      "UPDATE subjects SET title = ?, description = ? WHERE id = ? AND teacher_id = ?",
+      title,
+      description,
+      subjectId,
+      req.user?.id,
+    );
+    if (!result.changes) {
+      res.status(404).json({ message: "Предмет не найден" });
+      return;
+    }
+    res.json({ ok: true });
+  }),
+);
+
+app.delete(
+  "/api/subjects/:id",
+  requireAuth,
+  requireRole("teacher"),
+  asyncHandler(async (req: AuthRequest, res) => {
+    const subjectId = Number(req.params.id);
+    const result = await db.run(
+      "DELETE FROM subjects WHERE id = ? AND teacher_id = ?",
+      subjectId,
+      req.user?.id,
+    );
+    if (!result.changes) {
+      res.status(404).json({ message: "Предмет не найден" });
+      return;
+    }
+    res.json({ ok: true });
+  }),
+);
+
+app.get(
+  "/api/task-groups",
+  requireAuth,
+  asyncHandler(async (req: AuthRequest, res) => {
+    let teacherId: number | null = null;
+    if (req.user?.role === "teacher") {
+      teacherId = req.user.id;
+    }
+    if (req.user?.role === "student") {
+      teacherId = await getStudentTeacherId(req.user.id);
+      if (!teacherId) {
+        res.json({ groups: [] });
+        return;
+      }
+    }
+
+    const groups = await db.all<TaskGroupRow[]>(
+      `SELECT task_groups.id,
+              task_groups.subject_id,
+              subjects.title as subject_title,
+              task_groups.teacher_id,
+              task_groups.title,
+              task_groups.description,
+              task_groups.created_at,
+              COUNT(tasks.id) as task_count
+       FROM task_groups
+       JOIN subjects ON subjects.id = task_groups.subject_id
+       LEFT JOIN tasks ON tasks.group_id = task_groups.id
+       WHERE (? IS NULL OR task_groups.teacher_id = ?)
+       GROUP BY task_groups.id
+       ORDER BY subjects.title, task_groups.created_at DESC`,
+      teacherId,
+      teacherId,
+    );
+
+    res.json({ groups });
+  }),
+);
+
+app.post(
+  "/api/task-groups",
+  requireAuth,
+  requireRole("teacher"),
+  asyncHandler(async (req: AuthRequest, res) => {
+    const subjectId = Number(req.body.subjectId);
+    const title = requiredString(req.body.title, "title", 2);
+    const description = optionalString(req.body.description);
+    const subject = await db.get(
+      "SELECT id FROM subjects WHERE id = ? AND teacher_id = ?",
+      subjectId,
+      req.user?.id,
+    );
+    if (!subject) {
+      res.status(404).json({ message: "Предмет не найден среди ваших предметов" });
+      return;
+    }
+
+    const result = await db.run(
+      "INSERT INTO task_groups (subject_id, teacher_id, title, description) VALUES (?, ?, ?, ?)",
+      subjectId,
+      req.user?.id,
+      title,
+      description,
+    );
+    const group = await db.get("SELECT * FROM task_groups WHERE id = ?", result.lastID);
+    res.status(201).json({ group });
+  }),
+);
+
+app.put(
+  "/api/task-groups/:id",
+  requireAuth,
+  requireRole("teacher"),
+  asyncHandler(async (req: AuthRequest, res) => {
+    const groupId = Number(req.params.id);
+    const subjectId = Number(req.body.subjectId);
+    const title = requiredString(req.body.title, "title", 2);
+    const description = optionalString(req.body.description);
+    const subject = await db.get(
+      "SELECT id FROM subjects WHERE id = ? AND teacher_id = ?",
+      subjectId,
+      req.user?.id,
+    );
+    if (!subject) {
+      res.status(404).json({ message: "Предмет не найден среди ваших предметов" });
+      return;
+    }
+
+    const result = await db.run(
+      `UPDATE task_groups
+       SET subject_id = ?, title = ?, description = ?
+       WHERE id = ? AND teacher_id = ?`,
+      subjectId,
+      title,
+      description,
+      groupId,
+      req.user?.id,
+    );
+    if (!result.changes) {
+      res.status(404).json({ message: "Группа задач не найдена" });
+      return;
+    }
+    await db.run("UPDATE tasks SET subject_id = ? WHERE group_id = ? AND teacher_id = ?", subjectId, groupId, req.user?.id);
+    res.json({ ok: true });
+  }),
+);
+
+app.delete(
+  "/api/task-groups/:id",
+  requireAuth,
+  requireRole("teacher"),
+  asyncHandler(async (req: AuthRequest, res) => {
+    const groupId = Number(req.params.id);
+    await db.run("DELETE FROM tasks WHERE group_id = ? AND teacher_id = ?", groupId, req.user?.id);
+    const result = await db.run(
+      "DELETE FROM task_groups WHERE id = ? AND teacher_id = ?",
+      groupId,
+      req.user?.id,
+    );
+    if (!result.changes) {
+      res.status(404).json({ message: "Группа задач не найдена" });
+      return;
+    }
+    res.json({ ok: true });
+  }),
+);
+
 app.get(
   "/api/tasks",
   requireAuth,
-  asyncHandler(async (req, res) => {
+  asyncHandler(async (req: AuthRequest, res) => {
     const subjectId = req.query.subjectId ? Number(req.query.subjectId) : undefined;
+    let teacherId: number | null = null;
+    if (req.user?.role === "teacher") {
+      teacherId = req.user.id;
+    }
+    if (req.user?.role === "student") {
+      teacherId = await getStudentTeacherId(req.user.id);
+      if (!teacherId) {
+        res.json({ tasks: [] });
+        return;
+      }
+    }
+
     const tasks = await db.all<TaskRow[]>(
       `SELECT tasks.*,
-              subjects.title as subject_title
+              subjects.title as subject_title,
+              task_groups.title as group_title
        FROM tasks
        JOIN subjects ON subjects.id = tasks.subject_id
+       LEFT JOIN task_groups ON task_groups.id = tasks.group_id
        WHERE (? IS NULL OR tasks.subject_id = ?)
+         AND (? IS NULL OR tasks.teacher_id = ?)
        ORDER BY tasks.created_at DESC`,
       subjectId ?? null,
       subjectId ?? null,
+      teacherId,
+      teacherId,
     );
-    const currentUser = (req as AuthRequest).user;
-    if (currentUser?.role === "student") {
+    if (req.user?.role === "student") {
       res.json({
         tasks: tasks.map(({ answer: _answer, solution: _solution, ...task }) => task),
       });
@@ -644,26 +932,36 @@ app.post(
   requireRole("teacher"),
   asyncHandler(async (req: AuthRequest, res) => {
     const subjectId = Number(req.body.subjectId);
+    const groupId = Number(req.body.groupId);
     const title = requiredString(req.body.title, "title", 2);
     const statement = requiredString(req.body.statement, "statement", 10);
     const difficulty = requiredString(req.body.difficulty ?? "средняя", "difficulty", 2);
     const answer = requiredString(req.body.answer, "answer", 1);
     const solution = typeof req.body.solution === "string" ? req.body.solution.trim() : "";
-    const subject = await db.get(
-      "SELECT id FROM subjects WHERE id = ? AND teacher_id = ?",
+    const group = await db.get<{ id: number; subject_id: number }>(
+      `SELECT task_groups.id, task_groups.subject_id
+       FROM task_groups
+       JOIN subjects ON subjects.id = task_groups.subject_id
+       WHERE task_groups.id = ?
+         AND task_groups.subject_id = ?
+         AND task_groups.teacher_id = ?
+         AND subjects.teacher_id = ?`,
+      groupId,
       subjectId,
+      req.user?.id,
       req.user?.id,
     );
 
-    if (!subject) {
-      res.status(404).json({ message: "Предмет не найден среди ваших предметов" });
+    if (!group) {
+      res.status(404).json({ message: "Группа задач не найдена среди ваших предметов" });
       return;
     }
 
     const result = await db.run(
-      `INSERT INTO tasks (subject_id, teacher_id, title, statement, difficulty, answer, solution)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO tasks (subject_id, group_id, teacher_id, title, statement, difficulty, answer, solution)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
       subjectId,
+      groupId,
       req.user?.id,
       title,
       statement,
@@ -676,6 +974,78 @@ app.post(
   }),
 );
 
+app.put(
+  "/api/tasks/:id",
+  requireAuth,
+  requireRole("teacher"),
+  asyncHandler(async (req: AuthRequest, res) => {
+    const taskId = Number(req.params.id);
+    const subjectId = Number(req.body.subjectId);
+    const groupId = Number(req.body.groupId);
+    const title = requiredString(req.body.title, "title", 2);
+    const statement = requiredString(req.body.statement, "statement", 10);
+    const difficulty = requiredString(req.body.difficulty ?? "средняя", "difficulty", 2);
+    const answer = requiredString(req.body.answer, "answer", 1);
+    const solution = optionalString(req.body.solution);
+    const group = await db.get(
+      `SELECT task_groups.id
+       FROM task_groups
+       JOIN subjects ON subjects.id = task_groups.subject_id
+       WHERE task_groups.id = ?
+         AND task_groups.subject_id = ?
+         AND task_groups.teacher_id = ?
+         AND subjects.teacher_id = ?`,
+      groupId,
+      subjectId,
+      req.user?.id,
+      req.user?.id,
+    );
+    if (!group) {
+      res.status(404).json({ message: "Группа задач не найдена среди ваших предметов" });
+      return;
+    }
+
+    const result = await db.run(
+      `UPDATE tasks
+       SET subject_id = ?, group_id = ?, title = ?, statement = ?, difficulty = ?, answer = ?, solution = ?
+       WHERE id = ? AND teacher_id = ?`,
+      subjectId,
+      groupId,
+      title,
+      statement,
+      difficulty,
+      answer,
+      solution,
+      taskId,
+      req.user?.id,
+    );
+    if (!result.changes) {
+      res.status(404).json({ message: "Задача не найдена" });
+      return;
+    }
+    res.json({ ok: true });
+  }),
+);
+
+app.delete(
+  "/api/tasks/:id",
+  requireAuth,
+  requireRole("teacher"),
+  asyncHandler(async (req: AuthRequest, res) => {
+    const taskId = Number(req.params.id);
+    const result = await db.run(
+      "DELETE FROM tasks WHERE id = ? AND teacher_id = ?",
+      taskId,
+      req.user?.id,
+    );
+    if (!result.changes) {
+      res.status(404).json({ message: "Задача не найдена" });
+      return;
+    }
+    res.json({ ok: true });
+  }),
+);
+
 app.post(
   "/api/tasks/:id/attempt",
   requireAuth,
@@ -683,9 +1053,19 @@ app.post(
   asyncHandler(async (req: AuthRequest, res) => {
     const taskId = Number(req.params.id);
     const answer = requiredString(req.body.answer, "answer", 1);
+    const teacherId = await getStudentTeacherId(req.user?.id ?? 0);
+    if (!teacherId) {
+      res.status(400).json({ message: "Сначала выберите учителя" });
+      return;
+    }
+
     const task = await db.get<TaskRow>("SELECT * FROM tasks WHERE id = ?", taskId);
     if (!task) {
       res.status(404).json({ message: "Задача не найдена" });
+      return;
+    }
+    if (task.teacher_id !== teacherId) {
+      res.status(403).json({ message: "Эта задача относится к другому учителю" });
       return;
     }
 
@@ -733,14 +1113,16 @@ app.get(
         `SELECT users.id,
                 users.name,
                 users.email,
-                COUNT(attempts.id) as attempts,
-                ROUND(AVG(attempts.score), 0) as average_score
+                COUNT(attempt_tasks.id) as attempts,
+                ROUND(AVG(CASE WHEN attempt_tasks.id IS NOT NULL THEN attempts.score END), 0) as average_score
          FROM student_teacher
          JOIN users ON users.id = student_teacher.student_id
          LEFT JOIN attempts ON attempts.student_id = users.id
+         LEFT JOIN tasks attempt_tasks ON attempt_tasks.id = attempts.task_id AND attempt_tasks.teacher_id = ?
          WHERE student_teacher.teacher_id = ?
          GROUP BY users.id
          ORDER BY users.name`,
+        req.user.id,
         req.user.id,
       );
       const weakTasks = await db.all(
@@ -760,10 +1142,12 @@ app.get(
       );
       const totals = await db.get(
         `SELECT COUNT(DISTINCT subjects.id) as subjects,
+                COUNT(DISTINCT task_groups.id) as groups,
                 COUNT(DISTINCT tasks.id) as tasks,
                 COUNT(DISTINCT student_teacher.student_id) as students
          FROM users
          LEFT JOIN subjects ON subjects.teacher_id = users.id
+         LEFT JOIN task_groups ON task_groups.teacher_id = users.id
          LEFT JOIN tasks ON tasks.teacher_id = users.id
          LEFT JOIN student_teacher ON student_teacher.teacher_id = users.id
          WHERE users.id = ?`,
@@ -773,13 +1157,25 @@ app.get(
       return;
     }
 
-    const teacher = await db.get(
+    const teacher = await db.get<{ id: number; name: string; email: string }>(
       `SELECT users.id, users.name, users.email
        FROM student_teacher
        JOIN users ON users.id = student_teacher.teacher_id
        WHERE student_teacher.student_id = ?`,
       req.user?.id,
     );
+    if (!teacher) {
+      res.json({
+        role: "student",
+        teacher: null,
+        subjectStats: [],
+        recentAttempts: [],
+        weakTasks: [],
+        totals: { attempts: 0, average_score: 0, correct: 0 },
+      });
+      return;
+    }
+
     const subjectStats = await db.all(
       `SELECT subjects.id,
               subjects.title,
@@ -788,9 +1184,11 @@ app.get(
        FROM subjects
        LEFT JOIN tasks ON tasks.subject_id = subjects.id
        LEFT JOIN attempts ON attempts.task_id = tasks.id AND attempts.student_id = ?
+       WHERE subjects.teacher_id = ?
        GROUP BY subjects.id
        ORDER BY subjects.title`,
       req.user?.id,
+      teacher.id,
     );
     const recentAttempts = await db.all(
       `SELECT attempts.id,
@@ -803,10 +1201,11 @@ app.get(
        FROM attempts
        JOIN tasks ON tasks.id = attempts.task_id
        JOIN subjects ON subjects.id = tasks.subject_id
-       WHERE attempts.student_id = ?
+       WHERE attempts.student_id = ? AND tasks.teacher_id = ?
        ORDER BY attempts.created_at DESC
        LIMIT 8`,
       req.user?.id,
+      teacher.id,
     );
     const weakTasks = await db.all(
       `SELECT tasks.id,
@@ -816,18 +1215,21 @@ app.get(
        FROM attempts
        JOIN tasks ON tasks.id = attempts.task_id
        JOIN subjects ON subjects.id = tasks.subject_id
-       WHERE attempts.student_id = ? AND attempts.is_correct = 0
+       WHERE attempts.student_id = ? AND attempts.is_correct = 0 AND tasks.teacher_id = ?
        ORDER BY attempts.created_at DESC
        LIMIT 5`,
       req.user?.id,
+      teacher.id,
     );
     const totals = await db.get(
       `SELECT COUNT(attempts.id) as attempts,
               COALESCE(ROUND(AVG(attempts.score), 0), 0) as average_score,
               SUM(CASE WHEN attempts.is_correct = 1 THEN 1 ELSE 0 END) as correct
        FROM attempts
-       WHERE attempts.student_id = ?`,
+       JOIN tasks ON tasks.id = attempts.task_id
+       WHERE attempts.student_id = ? AND tasks.teacher_id = ?`,
       req.user?.id,
+      teacher.id,
     );
     res.json({ role: "student", teacher, subjectStats, recentAttempts, weakTasks, totals });
   }),

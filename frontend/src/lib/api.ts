@@ -1,4 +1,4 @@
-import type { AdminUser, Dashboard, Subject, Task, Teacher, User } from "../types";
+import type { AdminUser, Dashboard, Subject, Task, TaskGroup, Teacher, User } from "../types";
 
 const API_BASE = import.meta.env.VITE_API_URL ?? "http://localhost:4000/api";
 
@@ -33,14 +33,16 @@ export async function loadAppData(token: string) {
       user: meData.user,
       teachers: [],
       subjects: [],
+      groups: [],
       tasks: [],
       dashboard: dashboardData,
     };
   }
 
-  const [teachersData, subjectsData, tasksData] = await Promise.all([
+  const [teachersData, subjectsData, groupsData, tasksData] = await Promise.all([
     apiRequest<{ teachers: Teacher[] }>("/teachers", { token }),
     apiRequest<{ subjects: Subject[] }>("/subjects", { token }),
+    apiRequest<{ groups: TaskGroup[] }>("/task-groups", { token }),
     apiRequest<{ tasks: Task[] }>("/tasks", { token }),
   ]);
 
@@ -48,6 +50,7 @@ export async function loadAppData(token: string) {
     user: meData.user,
     teachers: teachersData.teachers,
     subjects: subjectsData.subjects,
+    groups: groupsData.groups,
     tasks: tasksData.tasks,
     dashboard: dashboardData,
   };

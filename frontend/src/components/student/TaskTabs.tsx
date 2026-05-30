@@ -16,7 +16,7 @@ export function TaskTabs({ tasks, selectedTask, onSelectTask }: TaskTabsProps) {
           className={selectedTask?.id === task.id ? "active" : ""}
           onClick={() => onSelectTask(task.id)}
         >
-          {task.title}
+          {task.group_title ? `${task.group_title}: ` : ""}{task.title}
         </button>
       ))}
     </div>

@@ -1,4 +1,4 @@
-import { BookOpen, ClipboardList, UsersRound } from "lucide-react";
+import { BookOpen, ClipboardList, Layers3, UsersRound } from "lucide-react";
 import type { TeacherDashboard } from "../../types";
 import { StatCard } from "../common/StatCard";
 
@@ -15,6 +15,7 @@ export function TeacherOverview({ dashboard }: TeacherOverviewProps) {
       </div>
       <div className="stats-grid">
         <StatCard icon={<BookOpen size={18} />} label="Предметы" value={dashboard.totals.subjects} />
+        <StatCard icon={<Layers3 size={18} />} label="Группы" value={dashboard.totals.groups} />
         <StatCard icon={<ClipboardList size={18} />} label="Задачи" value={dashboard.totals.tasks} />
         <StatCard icon={<UsersRound size={18} />} label="Ученики" value={dashboard.totals.students} />
       </div>

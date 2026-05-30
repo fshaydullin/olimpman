@@ -30,6 +30,7 @@ export function TaskSolver({
         <article className="task-solver">
           <div className="task-meta">
             <span>{selectedTask.subject_title}</span>
+            {selectedTask.group_title ? <span>{selectedTask.group_title}</span> : null}
             <span>{selectedTask.difficulty}</span>
           </div>
           <h2>{selectedTask.title}</h2>
@@ -38,7 +39,6 @@ export function TaskSolver({
             <input
               value={answer}
               onChange={(event) => onAnswerChange(event.target.value)}
-              placeholder="Введите ответ"
               required
             />
             <button type="submit" className="primary-button">

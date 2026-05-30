@@ -25,16 +25,31 @@ export type Subject = {
   teacher_id: number;
   teacher_name: string;
   task_count: number;
+  group_count: number;
+};
+
+export type TaskGroup = {
+  id: number;
+  subject_id: number;
+  subject_title: string;
+  teacher_id: number;
+  title: string;
+  description: string;
+  task_count: number;
+  created_at: string;
 };
 
 export type Task = {
   id: number;
   subject_id: number;
   subject_title: string;
+  group_id: number | null;
+  group_title: string | null;
   teacher_id: number;
   title: string;
   statement: string;
   difficulty: string;
+  answer?: string;
   solution?: string;
   created_at: string;
 };
@@ -76,6 +91,7 @@ export type TeacherDashboard = {
   role: "teacher";
   totals: {
     subjects: number;
+    groups: number;
     tasks: number;
     students: number;
   };
@@ -132,12 +148,22 @@ export type AuthPayload = {
 };
 
 export type SubjectFormState = {
+  id?: number;
+  title: string;
+  description: string;
+};
+
+export type TaskGroupFormState = {
+  id?: number;
+  subjectId: string;
   title: string;
   description: string;
 };
 
 export type TaskFormState = {
+  id?: number;
   subjectId: string;
+  groupId: string;
   title: string;
   difficulty: string;
   statement: string;

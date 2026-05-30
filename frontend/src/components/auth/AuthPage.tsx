@@ -65,7 +65,6 @@ export function AuthPage({ error, isLoading, onSubmit }: AuthPageProps) {
               <input
                 value={form.name}
                 onChange={(event) => setForm({ ...form, name: event.target.value })}
-                placeholder="Мария Иванова"
                 minLength={2}
                 required
               />
@@ -87,7 +86,6 @@ export function AuthPage({ error, isLoading, onSubmit }: AuthPageProps) {
               value={form.password}
               onChange={(event) => setForm({ ...form, password: event.target.value })}
               type="password"
-              placeholder="student123"
               minLength={6}
               required
             />

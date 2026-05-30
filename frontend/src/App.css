@@ -198,6 +198,20 @@ select:focus {
   opacity: 0.55;
 }
 
+.secondary-button {
+  min-height: 42px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid #d8e1e6;
+  border-radius: 7px;
+  padding: 0 14px;
+  background: #f8fbfb;
+  color: #244f63;
+  font-weight: 760;
+}
+
 .demo-row {
   display: flex;
   gap: 10px;
@@ -303,7 +317,7 @@ select:focus {
 
 .stats-grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
   gap: 10px;
 }
 
@@ -438,6 +452,86 @@ select:focus {
   overflow: hidden;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
+}
+
+.teacher-resource-list,
+.group-stack {
+  display: grid;
+  gap: 14px;
+}
+
+.resource-card,
+.group-card {
+  border: 1px solid #dfe7eb;
+  border-radius: 8px;
+  background: #fbfdfd;
+}
+
+.resource-card {
+  padding: 16px;
+}
+
+.group-card {
+  padding: 14px;
+  background: #ffffff;
+}
+
+.resource-card-heading {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.resource-card-heading.compact {
+  margin-bottom: 12px;
+}
+
+.resource-card-heading span {
+  display: block;
+  margin-bottom: 4px;
+  color: #6b7680;
+  font-size: 13px;
+  font-weight: 760;
+}
+
+.resource-card-heading strong {
+  color: #17242d;
+  font-size: 18px;
+}
+
+.resource-card-heading p {
+  margin: 5px 0 0;
+  color: #6b7680;
+}
+
+.row-actions {
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 8px;
+}
+
+.row-actions button {
+  min-height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border: 1px solid #d8e1e6;
+  border-radius: 7px;
+  padding: 0 10px;
+  background: #ffffff;
+  color: #244f63;
+  font-weight: 760;
+}
+
+.row-actions button:last-child {
+  color: #a83232;
+}
+
+.row-actions.inline {
+  margin-top: 12px;
 }
 
 .student-layout {
