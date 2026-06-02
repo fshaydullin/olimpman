@@ -124,6 +124,8 @@ type AiMessageRow = {
 const PORT = Number(process.env.PORT ?? 4000);
 const DB_PATH = process.env.DB_PATH ?? path.join(process.cwd(), "olympiad.sqlite");
 const GEMINI_MODEL = process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
+const GEMINI_PROXY_URL = process.env.GEMINI_PROXY_URL?.trim();
+const GEMINI_PROXY_SECRET = process.env.GEMINI_PROXY_SECRET?.trim();
 const SYSTEM_PROMPT_PATH = path.resolve(process.cwd(), "../system_prompt.md");
 
 let db: Database;
@@ -214,43 +216,87 @@ function buildSystemPrompt(task: TaskRow, previousMessages: AiMessageRow[]) {
 
 async function askGemini(systemPrompt: string, message: string) {
   const apiKey = process.env.GEMINI_API_KEY;
+  if (GEMINI_PROXY_URL && !GEMINI_PROXY_SECRET) {
+    const error = new Error("GEMINI_PROXY_SECRET не найден в backend/.env");
+    (error as Error & { status?: number }).status = 500;
+    throw error;
+  }
+
   if (!apiKey) {
     const error = new Error("GEMINI_API_KEY не найден в backend/.env");
     (error as Error & { status?: number }).status = 500;
     throw error;
   }
 
-  const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: {
-          parts: [{ text: systemPrompt }],
-        },
-        contents: [
-          {
-            role: "user",
-            parts: [{ text: message }],
-          },
-        ],
-        generationConfig: {
-          temperature: 0.3,
-          maxOutputTokens: 3000,
-        },
-      }),
+  const geminiBody = JSON.stringify({
+    systemInstruction: {
+      parts: [{ text: systemPrompt }],
     },
-  );
+    contents: [
+      {
+        role: "user",
+        parts: [{ text: message }],
+      },
+    ],
+    generationConfig: {
+      temperature: 0.3,
+      maxOutputTokens: 3000,
+    },
+  });
 
-  const data = await response.json().catch(() => ({}));
+  const requestUrl =
+    GEMINI_PROXY_URL ??
+    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`;
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+
+  if (GEMINI_PROXY_URL) {
+    headers["X-Gemini-Proxy-Secret"] = GEMINI_PROXY_SECRET ?? "";
+    headers["X-Gemini-Api-Key"] = apiKey;
+  }
+
+  console.log("AI provider request", {
+    viaProxy: Boolean(GEMINI_PROXY_URL),
+    model: GEMINI_MODEL,
+    bodyLength: geminiBody.length,
+  });
+
+  const response = await fetch(requestUrl, {
+    method: "POST",
+    headers,
+    body: geminiBody,
+  });
+
+  const responseText = await response.text();
+  let responseData: {
+    error?: { message?: string };
+    candidates?: { content?: { parts?: { text?: string }[] } }[];
+  } = {};
+
+  try {
+    responseData = JSON.parse(responseText || "{}");
+  } catch {
+    responseData = {};
+  }
+
+  console.log("AI provider response", {
+    viaProxy: Boolean(GEMINI_PROXY_URL),
+    status: response.status,
+    ok: response.ok,
+    bodyLength: responseText.length,
+  });
+
   if (!response.ok) {
-    const error = new Error(data.error?.message ?? "Gemini API вернул ошибку");
+    console.error("AI provider error", {
+      viaProxy: Boolean(GEMINI_PROXY_URL),
+      status: response.status,
+      body: responseText.slice(0, 500),
+    });
+    const error = new Error(responseData.error?.message ?? "Gemini API вернул ошибку");
     (error as Error & { status?: number }).status = 502;
     throw error;
   }
 
-  const text = data.candidates?.[0]?.content?.parts
+  const text = responseData.candidates?.[0]?.content?.parts
     ?.map((part: { text?: string }) => part.text ?? "")
     .join("")
     .trim();
@@ -1888,8 +1934,18 @@ app.post(
   asyncHandler(async (req: AuthRequest, res) => {
     const message = requiredString(req.body.message, "message", 1);
     const taskId = Number(req.body.taskId);
+    console.log("AI chat request", {
+      studentId: req.user?.id,
+      taskId,
+      messageLength: message.length,
+    });
+
     const teacherId = await getStudentTeacherId(req.user?.id ?? 0);
     if (!teacherId) {
+      console.log("AI chat blocked: teacher is not selected", {
+        studentId: req.user?.id,
+        taskId,
+      });
       res.status(400).json({ message: "Сначала выберите учителя" });
       return;
     }
@@ -1906,6 +1962,11 @@ app.post(
       teacherId,
     );
     if (!task) {
+      console.log("AI chat blocked: task is not available for selected teacher", {
+        studentId: req.user?.id,
+        teacherId,
+        taskId,
+      });
       res.status(404).json({ message: "Задача не найдена среди задач вашего учителя" });
       return;
     }
@@ -1920,6 +1981,14 @@ app.post(
     )).reverse();
 
     const systemPrompt = buildSystemPrompt(task, previousMessages);
+    console.log("AI chat context prepared", {
+      studentId: req.user?.id,
+      teacherId,
+      taskId: task.id,
+      previousMessages: previousMessages.length,
+      systemPromptLength: systemPrompt.length,
+    });
+
     const userInsert = await db.run(
       "INSERT INTO ai_messages (student_id, task_id, role, text) VALUES (?, ?, 'student', ?)",
       req.user?.id,
@@ -1928,6 +1997,12 @@ app.post(
     );
 
     const reply = await askGemini(systemPrompt, message);
+    console.log("AI chat reply received", {
+      studentId: req.user?.id,
+      taskId: task.id,
+      replyLength: reply.length,
+    });
+
     const assistantInsert = await db.run(
       "INSERT INTO ai_messages (student_id, task_id, role, text) VALUES (?, ?, 'assistant', ?)",
       req.user?.id,
@@ -1959,6 +2034,10 @@ app.post(
 
 app.use((error: Error & { status?: number }, _req: Request, res: Response, _next: NextFunction) => {
   const status = error.status ?? 500;
+  console.error("API error", {
+    status,
+    message: error.message,
+  });
   res.status(status).json({
     message: status >= 500 ? "Внутренняя ошибка сервера" : error.message,
   });
