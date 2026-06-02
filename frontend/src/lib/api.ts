@@ -9,6 +9,7 @@ import type {
   Teacher,
   User,
   UserJoinRequest,
+  ChatMessage,
 } from "../types";
 
 const API_BASE = import.meta.env.VITE_API_URL ?? "http://localhost:4000/api";
@@ -84,4 +85,9 @@ export async function loadProfile(token: string) {
 export async function loadUserJoinRequests(token: string) {
   const data = await apiRequest<{ requests: UserJoinRequest[] }>("/school/join-requests", { token });
   return data.requests;
+}
+
+export async function loadAiMessages(token: string) {
+  const data = await apiRequest<{ messages: ChatMessage[] }>("/ai/chat", { token });
+  return data.messages;
 }

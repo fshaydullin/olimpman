@@ -32,6 +32,7 @@ type StudentWorkspaceProps = {
   attemptResult: AttemptResult | null;
   chatMessages: ChatMessage[];
   chatInput: string;
+  isAiTyping: boolean;
   onSelectSubject: (id: SubjectFilter) => void;
   onSelectTask: (id: number) => void;
   onAttachTeacher: (id: number) => Promise<void>;
@@ -59,6 +60,7 @@ export function StudentWorkspace({
   attemptResult,
   chatMessages,
   chatInput,
+  isAiTyping,
   onSelectSubject,
   onSelectTask,
   onAttachTeacher,
@@ -101,6 +103,7 @@ export function StudentWorkspace({
         <ChatPanel
           messages={chatMessages}
           input={chatInput}
+          disabled={isAiTyping}
           onInputChange={onChatInputChange}
           onSendMessage={onSendChatMessage}
         />

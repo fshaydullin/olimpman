@@ -1,8 +1,12 @@
 import crypto from "crypto";
+import fs from "fs";
 import path from "path";
+import dotenv from "dotenv";
 import express, { type NextFunction, type Request, type Response } from "express";
 import { open, type Database } from "sqlite";
 import sqlite3 from "sqlite3";
+
+dotenv.config();
 
 type Role = "student" | "teacher" | "admin" | "school";
 
@@ -108,8 +112,19 @@ type TaskRow = {
   created_at: string;
 };
 
+type AiMessageRow = {
+  id: number;
+  student_id: number;
+  task_id: number | null;
+  role: "student" | "assistant";
+  text: string;
+  created_at: string;
+};
+
 const PORT = Number(process.env.PORT ?? 4000);
 const DB_PATH = process.env.DB_PATH ?? path.join(process.cwd(), "olympiad.sqlite");
+const GEMINI_MODEL = process.env.GEMINI_MODEL ?? "gemini-2.5-flash";
+const SYSTEM_PROMPT_PATH = path.resolve(process.cwd(), "../system_prompt.md");
 
 let db: Database;
 
@@ -168,6 +183,85 @@ function generateSchoolCode() {
 
 function optionalString(value: unknown) {
   return typeof value === "string" ? value.trim() : "";
+}
+
+function getSystemPromptTemplate() {
+  return fs.readFileSync(SYSTEM_PROMPT_PATH, "utf-8");
+}
+
+function formatDialogContext(messages: AiMessageRow[]) {
+  if (!messages.length) {
+    return "Предыдущего диалога пока нет.";
+  }
+
+  return messages
+    .map((message) => `${message.role === "student" ? "Ученик" : "ИИ-ментор"}: ${message.text}`)
+    .join("\n");
+}
+
+function buildSystemPrompt(task: TaskRow, previousMessages: AiMessageRow[]) {
+  const dialogContext = formatDialogContext(previousMessages);
+
+  return getSystemPromptTemplate()
+    .replaceAll("{{task_title}}", task.title)
+    .replaceAll("{{task_condition}}", task.statement)
+    .replaceAll("{{task_answer}}", task.answer)
+    .replace(
+      "(Сюда нужно подставить максимум 5 предыдущих запросов пользователя и ответы нейросети на них в формате диалога)",
+      dialogContext,
+    );
+}
+
+async function askGemini(systemPrompt: string, message: string) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    const error = new Error("GEMINI_API_KEY не найден в backend/.env");
+    (error as Error & { status?: number }).status = 500;
+    throw error;
+  }
+
+  const response = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${apiKey}`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        systemInstruction: {
+          parts: [{ text: systemPrompt }],
+        },
+        contents: [
+          {
+            role: "user",
+            parts: [{ text: message }],
+          },
+        ],
+        generationConfig: {
+          temperature: 0.3,
+          maxOutputTokens: 3000,
+        },
+      }),
+    },
+  );
+
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(data.error?.message ?? "Gemini API вернул ошибку");
+    (error as Error & { status?: number }).status = 502;
+    throw error;
+  }
+
+  const text = data.candidates?.[0]?.content?.parts
+    ?.map((part: { text?: string }) => part.text ?? "")
+    .join("")
+    .trim();
+
+  if (!text) {
+    const error = new Error("Gemini API вернул пустой ответ");
+    (error as Error & { status?: number }).status = 502;
+    throw error;
+  }
+
+  return text;
 }
 
 async function ensureColumn(table: string, column: string, definition: string) {
@@ -417,6 +511,15 @@ async function initDb() {
       answer TEXT NOT NULL,
       is_correct INTEGER NOT NULL,
       score INTEGER NOT NULL,
+      created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    );
+
+    CREATE TABLE IF NOT EXISTS ai_messages (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      student_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      task_id INTEGER REFERENCES tasks(id) ON DELETE SET NULL,
+      role TEXT NOT NULL CHECK (role IN ('student', 'assistant')),
+      text TEXT NOT NULL,
       created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     );
   `);
@@ -1762,21 +1865,94 @@ app.get(
   }),
 );
 
+app.get(
+  "/api/ai/chat",
+  requireAuth,
+  requireRole("student"),
+  asyncHandler(async (req: AuthRequest, res) => {
+    const messages = await db.all<AiMessageRow[]>(
+      `SELECT id, student_id, task_id, role, text, created_at
+       FROM ai_messages
+       WHERE student_id = ?
+       ORDER BY created_at ASC, id ASC`,
+      req.user?.id,
+    );
+    res.json({ messages });
+  }),
+);
+
 app.post(
   "/api/ai/chat",
   requireAuth,
-  asyncHandler(async (req, res) => {
+  requireRole("student"),
+  asyncHandler(async (req: AuthRequest, res) => {
     const message = requiredString(req.body.message, "message", 1);
-    const taskTitle = typeof req.body.taskTitle === "string" ? req.body.taskTitle : "текущей задаче";
-    const hints = [
-      "Попробуй сначала выписать, что именно известно и что требуется доказать или найти.",
-      "Разбей условие на маленькие утверждения. Часто первый шаг прячется в ограничениях.",
-      "Не спеши считать до конца: выбери метод и проверь его на маленьком примере.",
-      "Сформулируй промежуточный вопрос: какой факт приблизит тебя к ответу на один шаг?",
-    ];
-    const hint = hints[Math.abs(message.length + taskTitle.length) % hints.length];
-    res.json({
-      reply: `Я не буду выдавать готовый ответ по задаче "${taskTitle}". ${hint} Напиши, какой шаг уже пробовал, и я помогу проверить ход рассуждения.`,
+    const taskId = Number(req.body.taskId);
+    const teacherId = await getStudentTeacherId(req.user?.id ?? 0);
+    if (!teacherId) {
+      res.status(400).json({ message: "Сначала выберите учителя" });
+      return;
+    }
+
+    const task = await db.get<TaskRow>(
+      `SELECT tasks.*,
+              subjects.title as subject_title,
+              task_groups.title as group_title
+       FROM tasks
+       JOIN subjects ON subjects.id = tasks.subject_id
+       LEFT JOIN task_groups ON task_groups.id = tasks.group_id
+       WHERE tasks.id = ? AND tasks.teacher_id = ?`,
+      taskId,
+      teacherId,
+    );
+    if (!task) {
+      res.status(404).json({ message: "Задача не найдена среди задач вашего учителя" });
+      return;
+    }
+
+    const previousMessages = (await db.all<AiMessageRow[]>(
+      `SELECT id, student_id, task_id, role, text, created_at
+       FROM ai_messages
+       WHERE student_id = ?
+       ORDER BY created_at DESC, id DESC
+       LIMIT 10`,
+      req.user?.id,
+    )).reverse();
+
+    const systemPrompt = buildSystemPrompt(task, previousMessages);
+    const userInsert = await db.run(
+      "INSERT INTO ai_messages (student_id, task_id, role, text) VALUES (?, ?, 'student', ?)",
+      req.user?.id,
+      task.id,
+      message,
+    );
+
+    const reply = await askGemini(systemPrompt, message);
+    const assistantInsert = await db.run(
+      "INSERT INTO ai_messages (student_id, task_id, role, text) VALUES (?, ?, 'assistant', ?)",
+      req.user?.id,
+      task.id,
+      reply,
+    );
+
+    res.status(201).json({
+      userMessage: {
+        id: userInsert.lastID,
+        student_id: req.user?.id,
+        task_id: task.id,
+        role: "student",
+        text: message,
+        created_at: new Date().toISOString(),
+      },
+      assistantMessage: {
+        id: assistantInsert.lastID,
+        student_id: req.user?.id,
+        task_id: task.id,
+        role: "assistant",
+        text: reply,
+        created_at: new Date().toISOString(),
+      },
+      reply,
     });
   }),
 );

@@ -8,6 +8,7 @@ import { TeacherWorkspace } from "./components/teacher/TeacherWorkspace";
 import {
   apiRequest,
   loadAdminUsers,
+  loadAiMessages,
   loadAppData,
   loadProfile,
   loadSchoolWorkspace,
@@ -85,6 +86,7 @@ function App() {
   const [attemptResult, setAttemptResult] = useState<AttemptResult | null>(null);
   const [chatInput, setChatInput] = useState("");
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>(initialChatMessages);
+  const [isAiTyping, setIsAiTyping] = useState(false);
   const [schoolCode, setSchoolCode] = useState("");
   const [subjectForm, setSubjectForm] = useState<SubjectFormState>(emptySubjectForm);
   const [groupForm, setGroupForm] = useState<TaskGroupFormState>(emptyGroupForm);
@@ -123,6 +125,10 @@ function App() {
         ? await loadUserJoinRequests(nextToken)
         : [],
     );
+    if (data.user.role === "student") {
+      const messages = await loadAiMessages(nextToken);
+      setChatMessages(messages.length ? messages : initialChatMessages);
+    }
     setTaskForm((current) => ({
       ...current,
       subjectId: current.subjectId || String(data.subjects[0]?.id ?? ""),
@@ -187,6 +193,7 @@ function App() {
     setUserJoinRequests([]);
     setGroups([]);
     setAttemptResult(null);
+    setIsAiTyping(false);
     setChatMessages(initialChatMessages);
   }
 
@@ -340,30 +347,51 @@ function App() {
 
   async function sendChatMessage(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!chatInput.trim()) {
+    if (!chatInput.trim() || !selectedTask || isAiTyping) {
       return;
     }
 
+    const text = chatInput.trim();
     const userMessage: ChatMessage = {
       id: Date.now(),
       role: "student",
-      text: chatInput.trim(),
+      text,
+      task_id: selectedTask.id,
     };
-    setChatMessages((messages) => [...messages, userMessage]);
+    const typingMessage: ChatMessage = {
+      id: Date.now() + 1,
+      role: "assistant",
+      text: "",
+      task_id: selectedTask.id,
+      isPending: true,
+    };
+    setChatMessages((messages) => [...messages, userMessage, typingMessage]);
     setChatInput("");
+    setIsAiTyping(true);
 
-    const data = await apiRequest<{ reply: string }>("/ai/chat", {
-      token,
-      method: "POST",
-      body: JSON.stringify({
-        message: userMessage.text,
-        taskTitle: selectedTask?.title,
-      }),
-    });
-    setChatMessages((messages) => [
-      ...messages,
-      { id: Date.now() + 1, role: "assistant", text: data.reply },
-    ]);
+    try {
+      const data = await apiRequest<{
+        userMessage: ChatMessage;
+        assistantMessage: ChatMessage;
+      }>("/ai/chat", {
+        token,
+        method: "POST",
+        body: JSON.stringify({
+          message: text,
+          taskId: selectedTask.id,
+        }),
+      });
+      setChatMessages((messages) => [
+        ...messages.filter((message) => message.id !== userMessage.id && message.id !== typingMessage.id),
+        data.userMessage,
+        data.assistantMessage,
+      ]);
+    } catch (error) {
+      setChatMessages((messages) => messages.filter((message) => message.id !== typingMessage.id));
+      setAppError(error instanceof Error ? error.message : "Не удалось получить ответ ИИ");
+    } finally {
+      setIsAiTyping(false);
+    }
   }
 
   async function deleteUser(userId: number) {
@@ -475,6 +503,7 @@ function App() {
           attemptResult={attemptResult}
           chatMessages={chatMessages}
           chatInput={chatInput}
+          isAiTyping={isAiTyping}
           onSelectSubject={(subjectId) => {
             setSelectedSubjectId(subjectId);
             setAttemptResult(null);

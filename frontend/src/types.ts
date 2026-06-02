@@ -224,6 +224,9 @@ export type ChatMessage = {
   id: number;
   role: "student" | "assistant";
   text: string;
+  task_id?: number | null;
+  created_at?: string;
+  isPending?: boolean;
 };
 
 export type AuthPayload = {

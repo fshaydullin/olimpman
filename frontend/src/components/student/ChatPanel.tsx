@@ -6,11 +6,12 @@ import { ChatMessageItem } from "./ChatMessageItem";
 type ChatPanelProps = {
   messages: ChatMessage[];
   input: string;
+  disabled?: boolean;
   onInputChange: (value: string) => void;
   onSendMessage: AsyncFormHandler;
 };
 
-export function ChatPanel({ messages, input, onInputChange, onSendMessage }: ChatPanelProps) {
+export function ChatPanel({ messages, input, disabled = false, onInputChange, onSendMessage }: ChatPanelProps) {
   return (
     <aside className="chat-panel">
       <PanelHeading title="ИИ-помощник" icon={<Sparkles size={18} />} />
@@ -23,8 +24,9 @@ export function ChatPanel({ messages, input, onInputChange, onSendMessage }: Cha
         <input
           value={input}
           onChange={(event) => onInputChange(event.target.value)}
+          disabled={disabled}
         />
-        <button type="submit" title="Отправить">
+        <button type="submit" title="Отправить" disabled={disabled}>
           <Send size={17} />
         </button>
       </form>
